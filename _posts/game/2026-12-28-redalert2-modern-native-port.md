@@ -2,7 +2,7 @@
 layout: post
 title: "redalert2-modern：红警 2 原生移植——Mac、iPhone、Windows 上重编译版，无模拟无 Wine，需要你自己的游戏文件"
 categories: [game]
-description: "redalert2-modern 把红警 2（及尤里的复仇）移植成原生 App（Mac Apple Silicon、iPhone/iPad、Windows x86_64，另有社区 Linux/Android 构建）：C++ 反编译重建树 + SDL3 平台层 + 现代 clang 编译，无模拟/Wine/Rosetta；仓库不含任何游戏资源，需指向你自己的红警2 安装目录。GPL-3.0。"
+description: "redalert2-modern 把红警 2（及尤里的复仇）移植成原生 App（Mac Apple Silicon、iPhone/iPad、Windows x86_64，另有社区 Linux/Android 构建）：C++ 反编译重建树 + SDL3 平台层 + 现代 clang 编译，无模拟/Wine/Rosetta；仓库不含任何游戏资源，需指向你自己的红警2 安装目录。附 ra2-decomp 调研：尤里复仇 gamemd.exe 1.001 的匹配反编译，99.9% 字节级一致、19,347/19,353 函数已匹配。GPL-3.0。"
 tags:
   - red-alert-2
   - native-port
@@ -27,6 +27,50 @@ redalert2-modern 把**《红色警戒 2》和《尤里的复仇》**做成了**�
 | 许可 | GPL-3.0-or-later；vendored rebuild 另带 GPL + EA section 7 条款（**不授予 EA 商标权**）；非 EA 关联 |
 
 **与站内那篇 VERA20K 的区别**：VERA20K 是用 Rust「重写」引擎；redalert2-modern 是把「反编译重建」的 C++ 原样编译到新平台——路线不同，都要求你有正版游戏。
+
+## ra2-decomp 调研：这片移植的地基
+
+redalert2-modern 的「重建树」来自 **gibbo101/ra2-decomp**——一个**匹配反编译（matching decompilation）**项目：把《红警 2：尤里的复仇》的 `gamemd.exe`（1.001）还原成**用原版编译器 Visual C++ 6.0 编译回去后字节级等于发行版**的 C++ 源码。每函数 matched，整 exe 可 link 回零售 CD 版。
+
+| 项 | 说明 |
+|---|---|
+| 项目 | gibbo101 / ra2-decomp（★235 / 48 Fork，C++，2026-10-11 创建） |
+| 是什么 | 尤里复仇 `gamemd.exe` 1.001 的匹配反编译：可读 C++ 源码，VC6 编译后逐字节等于原版 |
+| 不是什么 | 不是可玩 release/remake/port；不放修复或新功能（源码保持原样）；不是 EA 官方源码、不分发游戏文件 |
+| 许可证 | 游戏源码（`src/`、`include/`）GPL-3.0-or-later（含 EA 附加条款）；工具与数据 MIT |
+
+### 进度（2026-12-24 状态）
+
+- **3.81 MB / 3.82 MB 代码字节级一致（99.9%）**：19,353 个函数中 **19,347 个匹配**，其余 6 个是从可执行文件手写汇编重构的；
+- 实时进度：`bytematch.dev/gibbo101/ra2-decomp`。
+
+### AI 辅助，但「match」标准不放松
+
+README 原话：**Made with AI assistance**——多数函数由 AI agents（Claude）在人类指导下匹配。但「算不算 match」的标准没放松：**只有 checker 证明编译字节与原版相等才计数**；用 casts over real objects 或硬编码地址之类的「替身」即便分数高也被拒。
+
+### 三种整 exe 链接（tools/exelink）
+
+| 链接 | 结果 |
+|---|---|
+| **Pinned link** | 每个函数/数据都在原地址 → 镜像与零售 1.001 每节一致；把 CD 的 link metadata（Rich header、时间戳、旧 checksum）放回后，**整个文件的 SHA-256 与零售 CD 相同** |
+| **Native CD link** | VC6 自带 LINK、不用 /ORDER、原版运行时库 → 19,353 个函数与全部已知数据符号落在原址，**复现 CD 文件全部 4,813,072 字节** |
+| **Unpinned link** | 普通 VC6 链接 489 个 object、符号零重复；在 Proton Experimental 下**打过两场完整四人遭遇战到记分屏**；存档与原版双向可读；**完整战役任务和联机未测** |
+
+### 方法与来源
+
+- 方法沿用 **Byte Tactics**（《横扫千军》的匹配反编译）：checker 用原编译器逐函数编译比字节 + agents 按模块推进；
+- 尤里复仇源自 Tiberian Sun——数千函数从 OpenTS 的 TibSun archive 与 EA 以 GPL 发布的 Westwood 源码起步；其他红警 2 反编译项目提供了 twins、命名与整 exe link；
+- 待办：最后 1 个 steered match（`MapGeneratorClass::Generate_Random_Map`）、更朴素的 native link、可跑的普通 build、43 个函数与约 310 个全局仍为地址式命名（`FUN_`/`DAT_`）。
+
+### 怎么构建（Linux + Wine + VC6）
+
+```sh
+tools/setup_toolchain.sh
+cp /path/to/your/gamemd.exe orig/gamemd.exe
+uv run tools/checkall.py
+```
+
+两项目的关系写在 redalert2-modern 的 vendor 目录里：`vendor/ra2-rebuild`（红警 2 rebuild tree，pinned commit）用于红警 2 移植、`vendor/ra2-decomp`（尤里复仇 tree，gibbo101/ra2-decomp）用于尤里复仇移植、另有 `vendor/tibsun`（TibSun 头文件）。modern 的历史记录也写明：移植始于 redalert2-decomp 的 `ports-on-rebuild` 分支（lane P1–P11），后移出为独立仓库。
 
 ## 构建命令（macOS Apple Silicon）
 
@@ -92,5 +136,7 @@ redalert2-modern 是「反编译重建 → 原生编译」这条路线的一个�
 - Releases：<https://github.com/meastes/redalert2-modern/releases>
 - 游玩说明：docs/PLAYING.md（仓库内）
 - iOS 安装：docs/INSTALL-iOS.md（仓库内）
+- 地基项目：<https://github.com/gibbo101/ra2-decomp>
+- 进度看板：<https://bytematch.dev/gibbo101/ra2-decomp>
 
-来源字段：2026-12-28 ｜ GitHub 仓库、README 与 Release（v0.1.13-preview，2026-12-25）｜ https://github.com/meastes/redalert2-modern ｜ redalert2-modern 介绍：红警 2/尤里的复仇原生移植（Mac/iPhone/Windows，社区 Linux/Android），来自 redalert2-decomp rebuild tree，无模拟无 Wine，需自备游戏文件，GPL-3.0 ｜ 适合想在多平台玩原味红警 2 的正版玩家/开发者；文中不含反编译重建实现细节。
+来源字段：2026-12-28 ｜ GitHub 仓库、README 与 Release（redalert2-modern v0.1.13-preview，2026-12-25；ra2-decomp 状态 2026-12-24）｜ https://github.com/meastes/redalert2-modern · https://github.com/gibbo101/ra2-decomp ｜ redalert2-modern 介绍 + ra2-decomp 调研：红警 2/尤里的复仇原生移植（Mac/iPhone/Windows，社区 Linux/Android），来自 redalert2-decomp rebuild tree，无模拟无 Wine，需自备游戏文件；ra2-decomp 为尤里复仇 gamemd.exe 1.001 的匹配反编译，99.9% 字节一致、19,347/19,353 函数匹配、AI 辅助但 checker 立场不变；GPL-3.0 ｜ 适合想在多平台玩原味红警 2 的正版玩家/开发者；文中不含匹配反编译实现方法细节。
